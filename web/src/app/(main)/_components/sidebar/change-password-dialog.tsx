@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { APP_CONFIG } from "@/config/app-config";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -60,22 +61,13 @@ export function ChangePasswordDialog({
       .finally(() => setSaving(false));
   }
 
-  // The username stays bold; it is placed through a placeholder so the sentence is translated whole.
-  const [descBefore, descAfter = ""] = t(
-    "The username is fixed as {username}. Enter the current password to verify; login tokens issued before the change stay valid until they expire.",
-  ).split("{username}");
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit}>
           <DialogHeader>
             <DialogTitle>{t("Change password")}</DialogTitle>
-            <DialogDescription>
-              {descBefore}
-              <b>ARTEX</b>
-              {descAfter}
-            </DialogDescription>
+            <DialogDescription>{APP_CONFIG.name}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-4">
             <div className="flex flex-col gap-1.5">

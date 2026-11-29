@@ -95,37 +95,37 @@ These serve as the fallback; there is no separate default.css file. */
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: #171c1e;
+  --foreground: #f1ede4;
+  --card: #1e2527;
+  --card-foreground: #f1ede4;
+  --popover: #262f31;
+  --popover-foreground: #f1ede4;
+  --primary: #86c1b5;
+  --primary-foreground: #171c1e;
+  --secondary: #262f31;
+  --secondary-foreground: #f1ede4;
+  --muted: #262f31;
+  --muted-foreground: #b5c0bf;
+  --accent: #303a3d;
+  --accent-foreground: #f1ede4;
+  --destructive: #eea2a9;
+  --border: #364144;
+  --input: #4a585b;
+  --ring: #86c1b5;
+  --chart-1: #86c1b5;
+  --chart-2: #a7bdd6;
+  --chart-3: #c2afd9;
+  --chart-4: #e5c686;
+  --chart-5: #e7af8e;
+  --sidebar: #1e2527;
+  --sidebar-foreground: #f1ede4;
+  --sidebar-primary: #86c1b5;
+  --sidebar-primary-foreground: #171c1e;
+  --sidebar-accent: #303a3d;
+  --sidebar-accent-foreground: #f1ede4;
+  --sidebar-border: #364144;
+  --sidebar-ring: #86c1b5;
 }
 
 @layer base {

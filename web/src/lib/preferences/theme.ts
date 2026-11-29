@@ -18,7 +18,7 @@ export const THEME_PRESET_OPTIONS = [
     value: "default",
     primary: {
       light: "oklch(0.205 0 0)",
-      dark: "oklch(0.922 0 0)",
+      dark: "#86c1b5",
     },
   },
   {

@@ -2,14 +2,15 @@ import { t } from "@/i18n";
 
 import packageJson from "../../package.json";
 
+const name = "Cypher Agent";
 const currentYear = new Date().getFullYear();
 
 export const APP_CONFIG = {
-  name: "ARTEX",
+  name,
   version: packageJson.version,
-  copyright: `© ${currentYear}, ARTEX.`,
+  copyright: `© ${currentYear}, ${name}.`,
   meta: {
-    title: t("ARTEX — Autonomous Penetration Testing Console"),
+    title: name,
     description: t("Console for the LLM-driven autonomous penetration testing system"),
   },
 };
