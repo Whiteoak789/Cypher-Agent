@@ -30,6 +30,25 @@ import { useQueryState } from "@/hooks/use-query-state";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import {
+  type CatalogEntry,
+  catalogContextWindowK,
+  catalogEntriesFromIds,
+  fetchOpenRouterCatalog,
+  filterCatalog,
+  formatContextLength,
+  formatUsdPrice,
+  isPresetDefaultModel,
+  isPresetSuggestedName,
+  isVendorPreset,
+  LLM_VENDOR_PRESETS,
+  type LLMVendorPreset,
+  OPENROUTER_PRESET,
+  vendorPresetFor,
+  vendorPresetWhileEmpty,
+  ZAI_OPENAI_BASE_URL,
+  ZAI_PRESET,
+} from "@/lib/llm-presets";
+import {
   OPENAI_COMPATIBLE_BASE_PLACEHOLDER,
   OPENAI_COMPATIBLE_PRESET,
   openAICompatiblePresetMissingBaseURL,
@@ -380,6 +399,13 @@ function ProfileSheet({
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
   const [modelQuery, setModelQuery] = React.useState(""); // filter text for the loaded model list; reset on open/close
+  // The vendor preset (OpenRouter / Z.AI) picked in this session, or re-derived for a saved profile. UI-only
+  // like the preset above; which vendor the form points at right now is re-derived from the format and base URL.
+  const [vendorChosen, setVendorChosen] = React.useState<LLMVendorPreset | "">("");
+  // The picker list. For a vendor with a public catalog (OpenRouter) every entry carries a display name,
+  // context window, tool calling and price; the server-side list yields ids only.
+  const [catalog, setCatalog] = React.useState<CatalogEntry[] | null>(null);
+  const [toolsOnly, setToolsOnly] = React.useState(true); // hide models that cannot call tools: every agent here needs them
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
@@ -394,7 +420,12 @@ function ProfileSheet({
         ? profile.format
         : "anthropic",
     );
-    setCompatPreset(openAICompatiblePresetSelected(profile?.format, profile?.base_url));
+    // A vendor endpoint is a custom OpenAI host too, but it shows its own entry and hint.
+    const vendor = vendorPresetFor(profile?.format, profile?.base_url);
+    setCompatPreset(!vendor && openAICompatiblePresetSelected(profile?.format, profile?.base_url));
+    setVendorChosen(vendor);
+    setCatalog(null);
+    setToolsOnly(true);
     setModel(profile?.model ?? "");
     setBaseUrl(profile?.base_url ?? "");
     setProxy(profile?.proxy ?? "");
@@ -428,6 +459,13 @@ function ProfileSheet({
 
   const profileId = profile ? Number(profile.id) : undefined;
 
+  // The vendor the form points at right now, and the picked vendor to keep selected for as long as its
+  // base URL has been cleared (see vendorPresetWhileEmpty): that save is refused, since the vendor key
+  // must never fall back to a public endpoint.
+  const vendor = vendorPresetFor(format, baseUrl);
+  const vendorDef = vendor ? LLM_VENDOR_PRESETS[vendor] : undefined;
+  const vendorWhileEmpty = vendor ? "" : vendorPresetWhileEmpty(vendorChosen, baseUrl);
+
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
   const filteredModels = React.useMemo(() => {
@@ -436,8 +474,18 @@ function ProfileSheet({
     return models.filter((m) => m.toLowerCase().includes(q));
   }, [models, modelQuery]);
 
+  // The same filter over a catalog, which also matches display names.
+  const filteredCatalog = React.useMemo(
+    () => (catalog ? filterCatalog(catalog, modelQuery, toolsOnly) : []),
+    [catalog, modelQuery, toolsOnly],
+  );
+
   async function loadModels() {
     if (loadingModels) return;
+    if (vendor === OPENROUTER_PRESET) {
+      await loadOpenRouterCatalog(format, baseUrl);
+      return;
+    }
     setLoadingModels(true);
     setModels([]);
     setModelQuery("");
@@ -452,6 +500,40 @@ function ProfileSheet({
       }
     } catch (e) {
       toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
+    } finally {
+      setLoadingModels(false);
+    }
+  }
+
+  // OpenRouter publishes its catalog without credentials, so the picker can show display names, context windows,
+  // tool calling and prices. The browser reads it directly (no key leaves this form for a list); when the browser
+  // cannot reach OpenRouter — a LAN or air-gapped console — fall back to the server-side list, which carries ids
+  // only. listFormat/listBaseUrl are passed in because the caller may have just changed them and state lags a render.
+  async function loadOpenRouterCatalog(listFormat: ProfileFormat, listBaseUrl: string) {
+    if (loadingModels) return;
+    setLoadingModels(true);
+    setModels([]);
+    setCatalog(null);
+    setModelQuery("");
+    try {
+      const entries = await fetchOpenRouterCatalog();
+      if (entries.length === 0) throw new Error(t("no models returned"));
+      setCatalog(entries);
+      setModelsOpen(true);
+      toast.success(t("Loaded {count} models", { count: entries.length }));
+    } catch {
+      try {
+        const r = await api.fetchLLMModels(listFormat, listBaseUrl, apiKey, proxy, profileId);
+        if (r.ok && r.models && r.models.length > 0) {
+          setCatalog(catalogEntriesFromIds(r.models));
+          setModelsOpen(true);
+          toast.success(t("Loaded {count} models", { count: r.models.length }));
+        } else {
+          toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));
+        }
+      } catch (e) {
+        toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
+      }
     } finally {
       setLoadingModels(false);
     }
@@ -500,7 +582,7 @@ function ProfileSheet({
       toast.error(t("Please fill in a name and a model"));
       return;
     }
-    if (openAICompatiblePresetMissingBaseURL(compatPreset, baseUrl)) {
+    if (openAICompatiblePresetMissingBaseURL(compatPreset, baseUrl) || vendorWhileEmpty) {
       toast.error(t("A custom endpoint needs a base URL"));
       return;
     }
@@ -571,6 +653,54 @@ function ProfileSheet({
     // as an empty base URL.
     basePlaceholder = OPENAI_COMPATIBLE_BASE_PLACEHOLDER;
   }
+  if (vendorDef && !keyHint) keyPlaceholder = vendorDef.keyPlaceholder;
+  let modelPlaceholder = "claude-opus-4-8";
+  if (format === "ollama") modelPlaceholder = "llama3.2";
+  if (vendorDef?.defaultModel) modelPlaceholder = vendorDef.defaultModel;
+  else if (vendor === OPENROUTER_PRESET) modelPlaceholder = "anthropic/claude-…";
+
+  // What the picker shows: catalog entries when a catalog is loaded, else the plain id list.
+  const pickerEmpty = catalog ? filteredCatalog.length === 0 : filteredModels.length === 0;
+  const pickerList = catalog
+    ? filteredCatalog.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={cn(
+            "flex w-full shrink-0 items-start justify-between gap-3 rounded-md px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground",
+            m.id === model.trim() && "bg-accent text-accent-foreground",
+          )}
+          onClick={() => {
+            setModel(m.id);
+            // The catalog knows this model's window, so size compaction by it rather than the 200K default.
+            const windowK = catalogContextWindowK(m);
+            if (windowK) setCw(windowK);
+            setModelsOpen(false);
+          }}
+        >
+          <span className="min-w-0">
+            <span className="block truncate text-sm">{m.name}</span>
+            <span className="block truncate font-mono text-[11px] text-muted-foreground">{m.id}</span>
+          </span>
+          <span className="shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+            <span className="block">{formatContextLength(m.contextK)}</span>
+            <span className="block">{formatUsdPrice(m, t("Free"))}</span>
+          </span>
+        </button>
+      ))
+    : filteredModels.map((m) => (
+        <button
+          key={m}
+          type="button"
+          className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+          onClick={() => {
+            setModel(m);
+            setModelsOpen(false);
+          }}
+        >
+          {m}
+        </button>
+      ));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -608,13 +738,35 @@ function ProfileSheet({
             <div className="grid gap-2">
               <Label>{t("Format")}</Label>
               <Select
-                value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
+                value={vendor || vendorWhileEmpty || (compatPreset ? OPENAI_COMPATIBLE_PRESET : format)}
                 onValueChange={(v) => {
+                  if (isVendorPreset(v)) {
+                    // Not a wire format either: the preset picks a format and fills in the vendor's endpoint
+                    // and model. The name is replaced only when the operator left it empty or another
+                    // preset filled it.
+                    const def = LLM_VENDOR_PRESETS[v];
+                    setCompatPreset(false);
+                    setVendorChosen(v);
+                    setFormat(def.format);
+                    setBaseUrl(def.baseURL);
+                    setModels([]);
+                    setCatalog(null);
+                    if (!name.trim() || isPresetSuggestedName(name)) setName(def.suggestedName);
+                    if (def.defaultModel) setModel(def.defaultModel);
+                    else if (isPresetDefaultModel(model)) setModel("");
+                    // Its catalog needs no key, so the picker can open right away.
+                    if (v === OPENROUTER_PRESET) void loadOpenRouterCatalog(def.format, def.baseURL);
+                    return;
+                  }
                   // The preset is not a wire format: it selects openai and is
                   // remembered only for the placeholder and the hint below.
                   const preset = v === OPENAI_COMPATIBLE_PRESET;
                   setCompatPreset(preset);
+                  setVendorChosen("");
                   setFormat(preset ? "openai" : (v as ProfileFormat));
+                  // Leaving a vendor drops its endpoint, unless the operator changed it: the vendor key
+                  // must not be sent anywhere under another format's name.
+                  if (vendorChosen && baseUrl.trim() === LLM_VENDOR_PRESETS[vendorChosen].baseURL) setBaseUrl("");
                 }}
               >
                 <SelectTrigger>
@@ -625,6 +777,8 @@ function ProfileSheet({
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
                   <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
+                  <SelectItem value={OPENROUTER_PRESET}>OpenRouter</SelectItem>
+                  <SelectItem value={ZAI_PRESET}>Z.AI (GLM Coding Plan)</SelectItem>
                   <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
                   <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                 </SelectContent>
@@ -638,7 +792,7 @@ function ProfileSheet({
               <Input
                 id="p-model"
                 className="font-mono"
-                placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
+                placeholder={modelPlaceholder}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
@@ -665,38 +819,32 @@ function ProfileSheet({
                     {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
                   </Button>
                 </PopoverTrigger>
-                {models.length > 0 && (
-                  <PopoverContent className="w-80 gap-0 p-0" align="end">
+                {(models.length > 0 || (catalog?.length ?? 0) > 0) && (
+                  <PopoverContent className={cn("gap-0 p-0", catalog ? "w-96" : "w-80")} align="end">
                     <div className="border-b p-1">
                       <Input
                         autoFocus
                         className="h-8 border-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                        placeholder={t("Search {count} models…", { count: models.length })}
+                        placeholder={t("Search {count} models…", { count: catalog ? catalog.length : models.length })}
                         value={modelQuery}
                         onChange={(e) => setModelQuery(e.target.value)}
                         spellCheck={false}
                         aria-label={t("Search models")}
                       />
                     </div>
-                    <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
-                      {filteredModels.length === 0 ? (
+                    {catalog && (
+                      <label className="flex items-center gap-2 border-b px-3 py-2 text-xs">
+                        <input type="checkbox" checked={toolsOnly} onChange={(e) => setToolsOnly(e.target.checked)} />
+                        {t("Only models with tool calling")}
+                      </label>
+                    )}
+                    <div className="max-h-72 overflow-y-auto overscroll-contain p-1">
+                      {pickerEmpty ? (
                         <p className="px-2 py-6 text-center text-muted-foreground text-xs">
                           {t("No model matches “{query}”", { query: modelQuery.trim() })}
                         </p>
                       ) : (
-                        filteredModels.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                            onClick={() => {
-                              setModel(m);
-                              setModelsOpen(false);
-                            }}
-                          >
-                            {m}
-                          </button>
-                        ))
+                        pickerList
                       )}
                     </div>
                   </PopoverContent>
@@ -721,6 +869,21 @@ function ProfileSheet({
                 End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
                 <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
                 trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
+              </p>
+            )}
+            {vendor === OPENROUTER_PRESET && (
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Get a key at openrouter.ai/keys. Loading models reads OpenRouter's public catalog (no key needed); the key is only ever sent to OpenRouter.",
+                )}
+              </p>
+            )}
+            {vendor === ZAI_PRESET && (
+              <p className="text-muted-foreground text-xs">
+                {t(
+                  "Paste your GLM Coding Plan key from z.ai. The plan also has an OpenAI-compatible endpoint: choose OpenAI (Chat Completions) with this base URL.",
+                )}{" "}
+                <code className="font-mono">{ZAI_OPENAI_BASE_URL}</code>
               </p>
             )}
           </div>
